@@ -258,6 +258,96 @@ section[data-testid="stSidebar"] .stSlider label {
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { background: var(--bg-primary); }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+/* AI Analysis */
+.ai-summary-box {
+    background: linear-gradient(135deg, #0d1f35, #111827);
+    border: 1px solid #f5c518;
+    border-radius: 12px;
+    padding: 1.5rem 2rem;
+    margin: 1.5rem 0;
+    position: relative;
+    overflow: hidden;
+}
+.ai-summary-box::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, #f5c518, transparent);
+}
+.ai-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    background: rgba(245,197,24,0.15);
+    border: 1px solid rgba(245,197,24,0.4);
+    border-radius: 20px;
+    padding: 0.3rem 0.9rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    color: #f5c518;
+    letter-spacing: 1px;
+    margin-bottom: 1rem;
+}
+.ai-verdict {
+    font-size: 1.4rem;
+    font-weight: 900;
+    font-family: 'Noto Sans TC', sans-serif;
+    margin: 0.5rem 0 1rem 0;
+    line-height: 1.4;
+}
+.ai-section-title {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    letter-spacing: 2px;
+    color: #f5c518;
+    text-transform: uppercase;
+    margin: 1.2rem 0 0.4rem 0;
+}
+.ai-text {
+    color: #c8d3e8;
+    font-size: 0.88rem;
+    line-height: 1.8;
+}
+.ai-text strong { color: #e8eaf0; }
+.ai-bullet {
+    color: #a0aec0;
+    font-size: 0.85rem;
+    line-height: 2;
+    padding-left: 0.5rem;
+}
+.verdict-buy { color: #00d4aa; }
+.verdict-sell { color: #ff4757; }
+.verdict-neutral { color: #f5c518; }
+.pulse-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #f5c518;
+    display: inline-block;
+    animation: pulse 1.5s infinite;
+}
+@keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.8); }
+}
+.ai-thinking {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    color: #6b7a99;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.82rem;
+    padding: 1rem;
+}
+.stTextArea textarea {
+    background: #111827 !important;
+    color: #e8eaf0 !important;
+    border: 1px solid #1e2d4a !important;
+    font-family: 'Noto Sans TC', sans-serif !important;
+    font-size: 0.88rem !important;
+}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -620,6 +710,95 @@ def calc_risk_reward(entry, stop, target):
     return round(reward / risk, 2)
 
 
+def build_ai_prompt(ticker, df, zones, signals, interval_label, account_size, risk_pct):
+    """Build a detailed prompt for Claude AI analysis"""
+    cur_close = float(df['Close'].iloc[-1])
+    prev_close = float(df['Close'].iloc[-2]) if len(df) > 1 else cur_close
+    chg_pct = (cur_close - prev_close) / prev_close * 100
+    rsi_val = float(df['RSI'].iloc[-1]) if not np.isnan(df['RSI'].iloc[-1]) else 50
+    atr_val = float(df['ATR'].iloc[-1]) if not np.isnan(df['ATR'].iloc[-1]) else 0
+    macd_val = float(df['MACD'].iloc[-1]) if not np.isnan(df['MACD'].iloc[-1]) else 0
+    macd_sig = float(df['MACD_Signal'].iloc[-1]) if not np.isnan(df['MACD_Signal'].iloc[-1]) else 0
+    ema20 = float(df['EMA20'].iloc[-1]) if not np.isnan(df['EMA20'].iloc[-1]) else cur_close
+    ema50 = float(df['EMA50'].iloc[-1]) if not np.isnan(df['EMA50'].iloc[-1]) else cur_close
+    ema200 = float(df['EMA200'].iloc[-1]) if not np.isnan(df['EMA200'].iloc[-1]) else cur_close
+    cur_vol = float(df['Volume'].iloc[-1])
+    vol_ma = float(df['Vol_MA20'].iloc[-1]) if not np.isnan(df['Vol_MA20'].iloc[-1]) else cur_vol
+    vol_ratio = cur_vol / vol_ma if vol_ma > 0 else 1
+
+    supply_zones = [z for z in zones if z['type'] == 'supply']
+    demand_zones = [z for z in zones if z['type'] == 'demand']
+
+    signals_text = ""
+    if signals:
+        for s in signals:
+            signals_text += f"\n- {s['pattern_zh']} ({s['pattern']}): 方向={s['direction']}, 強度={s['strength']}, 入場=${s['entry']}, 止損=${s['stop']}, 目標=${s['target']}"
+    else:
+        signals_text = "\n- 暫未偵測到明確IPA形態"
+
+    supply_text = ", ".join([f"${z['bottom']:.2f}-${z['top']:.2f}" for z in supply_zones[-2:]]) or "無"
+    demand_text = ", ".join([f"${z['bottom']:.2f}-${z['top']:.2f}" for z in demand_zones[-2:]]) or "無"
+
+    prompt = f"""你是一位專業的機構價格行為(IPA)交易分析師，精通 Mansor Sapari CMS 的 Institutional Price Action 體系。
+請用繁體中文，以專業但易於理解的語言，對以下市場數據進行**詳細綜合分析**，幫助用戶做出交易決策。
+
+## 市場數據（{ticker} | {interval_label}）
+
+**價格資訊：**
+- 當前價格：${cur_close:.4f}（較前期 {chg_pct:+.2f}%）
+- EMA20：${ema20:.4f} | EMA50：${ema50:.4f} | EMA200：${ema200:.4f}
+- 價格 vs EMA結構：{"多頭排列" if cur_close > ema20 > ema50 else "空頭排列" if cur_close < ema20 < ema50 else "混亂整理中"}
+
+**技術指標：**
+- RSI(14)：{rsi_val:.1f}（{"超買警告" if rsi_val > 70 else "超賣反彈機會" if rsi_val < 30 else "中性"}）
+- MACD：{macd_val:.4f} vs 信號線：{macd_sig:.4f}（{"金叉多頭" if macd_val > macd_sig else "死叉空頭"}）
+- ATR(14)：{atr_val:.4f}（{atr_val/cur_close*100:.2f}% 波動率）
+- 成交量：{vol_ratio:.2f}x 均量（{"放量" if vol_ratio > 1.3 else "縮量" if vol_ratio < 0.7 else "正常"}）
+
+**供需區域（IPA）：**
+- 供應區 Supply Zone：{supply_text}
+- 需求區 Demand Zone：{demand_text}
+
+**偵測到的IPA形態：**
+{signals_text}
+
+**用戶設定：**
+- 賬戶資金：${account_size:,}
+- 每筆風險：{risk_pct}%（最大虧損 ${account_size * risk_pct / 100:,.0f}）
+
+---
+
+請按以下結構回覆（必須嚴格按格式，用繁體中文）：
+
+**【一句話結論】**
+（用一句話說明目前應該做多、做空還是觀望，要非常明確）
+
+**【市場結構分析】**
+（分析EMA排列、趨勢方向、目前在上升/下跌趨勢的哪個位置）
+
+**【IPA形態解讀】**
+（解釋目前偵測到的形態對普通用戶意味著什麼，用比喻讓人容易理解）
+
+**【關鍵價位】**
+（列出最重要的支撐位和阻力位，說明觸及這些位置時應該怎麼做）
+
+**【具體操作建議】**
+（給出清晰的進場條件、止損位置、目標位置，以及注意事項）
+
+**【風險提示】**
+（指出目前最大的風險因素，告訴用戶什麼情況下計劃作廢）
+
+請確保語言通俗易懂，避免過多術語，讓剛接觸IPA的用戶也能看懂。"""
+
+    return prompt
+
+
+def call_claude_analysis(prompt):
+    """Deprecated - now using copy-prompt approach"""
+    pass
+
+
+
 def plot_chart(df, zones, signals, ticker):
     """Build main candlestick chart with zones and signals"""
     display_df = df.tail(120).copy()
@@ -850,7 +1029,7 @@ with st.sidebar:
 
 # ─── Main Content ──────────────────────────────────────────────────────────────
 
-tab1, tab2, tab3, tab4 = st.tabs(["📊 市場分析", "🎯 IPA 信號", "📚 形態手冊", "🧮 交易計算器"])
+tab1, tab2, tab3, tab4, tab5 = st.tabs(["📊 市場分析", "🎯 IPA 信號", "🤖 AI 分析師", "📚 形態手冊", "🧮 交易計算器"])
 
 # ─── Tab 1: Market Analysis ────────────────────────────────────────────────────
 with tab1:
@@ -944,6 +1123,63 @@ with tab1:
                     <div class="value {zcolor}" style="font-size:1rem">{z['top']:.4f}</div>
                     <small style="color:#6b7a99">↕ {z['bottom']:.4f}</small>
                 </div>""", unsafe_allow_html=True)
+
+    # ── AI Prompt Generator ───────────────────────────────────────────────────
+    st.markdown('<div class="section-header">🤖 AI 分析 Prompt 生成器</div>', unsafe_allow_html=True)
+    st.markdown("""
+    <p style="color:#6b7a99; font-size:0.82rem; margin-bottom:0.8rem">
+    點擊下方按鈕，系統自動整合所有市場數據生成分析 Prompt，
+    複製後貼到 <strong style="color:#e8eaf0">Claude.ai</strong> 或 <strong style="color:#e8eaf0">ChatGPT</strong> 即可獲得完整白話文分析。
+    </p>""", unsafe_allow_html=True)
+
+    col_ai1, col_ai2 = st.columns([1, 3])
+    with col_ai1:
+        quick_ai_btn = st.button("📋 生成分析 Prompt", use_container_width=True, type="primary", key="quick_ai")
+    with col_ai2:
+        st.markdown("""
+        <div style="color:#6b7a99; font-size:0.78rem; padding-top:0.6rem; font-family:'JetBrains Mono'">
+        💡 生成後複製 → 貼到 Claude.ai / ChatGPT → 獲得完整白話文操作建議（免費）
+        </div>""", unsafe_allow_html=True)
+
+    if quick_ai_btn:
+        zones_q = detect_supply_demand_zones(df)
+        signals_q = detect_ipa_patterns(df)
+        prompt = build_ai_prompt(ticker, df, zones_q, signals_q, interval_label, account_size, risk_pct)
+        st.session_state['quick_prompt'] = prompt
+        st.session_state['quick_prompt_ticker'] = ticker
+
+    if 'quick_prompt' in st.session_state and st.session_state.get('quick_prompt_ticker') == ticker:
+        prompt_text = st.session_state['quick_prompt']
+        st.markdown("""
+        <div class="ai-summary-box">
+            <div class="ai-badge">⬡ PROMPT 已生成 · 請複製後貼到 AI 工具</div>
+            <div style="display:flex; gap:1rem; margin-bottom:1rem; flex-wrap:wrap">
+                <a href="https://claude.ai" target="_blank" style="
+                    background:rgba(245,197,24,0.15); border:1px solid #f5c518;
+                    color:#f5c518; padding:0.4rem 1rem; border-radius:20px;
+                    font-family:'JetBrains Mono'; font-size:0.75rem; text-decoration:none;
+                    letter-spacing:1px">
+                    🔗 開啟 Claude.ai
+                </a>
+                <a href="https://chatgpt.com" target="_blank" style="
+                    background:rgba(77,171,247,0.15); border:1px solid #4dabf7;
+                    color:#4dabf7; padding:0.4rem 1rem; border-radius:20px;
+                    font-family:'JetBrains Mono'; font-size:0.75rem; text-decoration:none;
+                    letter-spacing:1px">
+                    🔗 開啟 ChatGPT
+                </a>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+        st.text_area(
+            "📋 複製以下完整 Prompt：",
+            value=prompt_text,
+            height=200,
+            key="quick_prompt_display"
+        )
+        st.caption("👆 點擊文字框 → Ctrl+A 全選 → Ctrl+C 複製 → 貼到 Claude.ai 或 ChatGPT")
+
+
 
 # ─── Tab 2: IPA Signals ────────────────────────────────────────────────────────
 with tab2:
@@ -1069,8 +1305,170 @@ with tab2:
     </div>
     """, unsafe_allow_html=True)
 
-# ─── Tab 3: Pattern Reference ──────────────────────────────────────────────────
+# ─── Tab 3: AI Analyst (Prompt Generator) ────────────────────────────────────
 with tab3:
+    df = st.session_state.get('df')
+    if df is None:
+        st.info("👈 請先在「市場分析」頁面加載數據")
+        st.stop()
+
+    st.markdown('<div class="section-header">🤖 AI 分析 Prompt 生成器</div>', unsafe_allow_html=True)
+    st.markdown("""
+    <div class="ai-summary-box" style="border-color:#1e2d4a; margin-bottom:1.5rem">
+        <div class="ai-badge">⬡ 免費使用 · 無需 API KEY</div>
+        <p style="color:#a0aec0; font-size:0.85rem; margin:0.5rem 0 0 0; line-height:1.9">
+        系統自動讀取當前所有市場數據（價格、指標、IPA形態、供需區域），幫你生成一條<strong style="color:#e8eaf0">完整的分析 Prompt</strong>。<br>
+        你只需複製 → 貼到 <strong style="color:#f5c518">Claude.ai</strong> 或 <strong style="color:#4dabf7">ChatGPT</strong> → 即可獲得詳細白話文操作建議，完全免費。
+        </p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    # Options
+    col_mode1, col_mode2 = st.columns(2)
+    with col_mode1:
+        analysis_lang = st.radio("回覆語言", ["繁體中文", "English"], horizontal=True)
+    with col_mode2:
+        analysis_depth = st.radio("分析深度", ["快速摘要", "詳細深度分析"], horizontal=True)
+
+    st.markdown('<div class="section-header">💬 額外問題（選填）</div>', unsafe_allow_html=True)
+    custom_q = st.text_area(
+        "",
+        placeholder="例如：我已持有多倉，現在應該加倉還是平倉？\n或：這個形態歷史成功率高嗎？\n或：今天有什麼宏觀風險需要注意？",
+        height=90,
+        label_visibility="collapsed"
+    )
+
+    gen_btn = st.button("📋 生成完整分析 Prompt", use_container_width=True, type="primary", key="full_ai")
+
+    if gen_btn:
+        zones_ai = detect_supply_demand_zones(df)
+        signals_ai = detect_ipa_patterns(df)
+        base_prompt = build_ai_prompt(ticker, df, zones_ai, signals_ai, interval_label, account_size, risk_pct)
+
+        lang_instr = "" if analysis_lang == "繁體中文" else "\n\nPlease respond entirely in English."
+        depth_instr = "\n\n請給出簡潔快速摘要，每個部分不超過3句話，重點突出最重要的操作建議。" if analysis_depth == "快速摘要" else "\n\n請給出非常詳細深度的分析，每個部分都要充分展開，包含具體數字和操作細節。"
+        custom_instr = f"\n\n**我的額外問題：** {custom_q.strip()}" if custom_q.strip() else ""
+
+        full_prompt = base_prompt + lang_instr + depth_instr + custom_instr
+        st.session_state['ai_full_prompt'] = full_prompt
+        st.session_state['ai_full_ticker'] = ticker
+
+    if 'ai_full_prompt' in st.session_state and st.session_state.get('ai_full_ticker') == ticker:
+        prompt_ready = st.session_state['ai_full_prompt']
+
+        st.markdown("""
+        <div class="ai-summary-box">
+            <div class="ai-badge">✅ PROMPT 已生成 · 共 3 步驟完成分析</div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:1rem; margin:1rem 0; text-align:center">
+                <div style="background:rgba(0,0,0,0.3); border-radius:8px; padding:0.8rem">
+                    <div style="font-size:1.5rem">①</div>
+                    <div style="color:#f5c518; font-family:'JetBrains Mono'; font-size:0.72rem; margin-top:0.3rem">複製下方 Prompt</div>
+                </div>
+                <div style="background:rgba(0,0,0,0.3); border-radius:8px; padding:0.8rem">
+                    <div style="font-size:1.5rem">②</div>
+                    <div style="color:#f5c518; font-family:'JetBrains Mono'; font-size:0.72rem; margin-top:0.3rem">開啟 AI 工具</div>
+                </div>
+                <div style="background:rgba(0,0,0,0.3); border-radius:8px; padding:0.8rem">
+                    <div style="font-size:1.5rem">③</div>
+                    <div style="color:#f5c518; font-family:'JetBrains Mono'; font-size:0.72rem; margin-top:0.3rem">貼上 → 獲得分析</div>
+                </div>
+            </div>
+            <div style="display:flex; gap:0.8rem; flex-wrap:wrap">
+                <a href="https://claude.ai/new" target="_blank" style="
+                    background:rgba(245,197,24,0.15); border:1px solid #f5c518;
+                    color:#f5c518; padding:0.5rem 1.2rem; border-radius:6px;
+                    font-family:'JetBrains Mono'; font-size:0.78rem; text-decoration:none;
+                    letter-spacing:1px; font-weight:700">
+                    ⬡ 開啟 Claude.ai（推薦）
+                </a>
+                <a href="https://chatgpt.com" target="_blank" style="
+                    background:rgba(77,171,247,0.15); border:1px solid #4dabf7;
+                    color:#4dabf7; padding:0.5rem 1.2rem; border-radius:6px;
+                    font-family:'JetBrains Mono'; font-size:0.78rem; text-decoration:none;
+                    letter-spacing:1px; font-weight:700">
+                    🔗 開啟 ChatGPT
+                </a>
+                <a href="https://gemini.google.com" target="_blank" style="
+                    background:rgba(0,212,170,0.1); border:1px solid #00d4aa;
+                    color:#00d4aa; padding:0.5rem 1.2rem; border-radius:6px;
+                    font-family:'JetBrains Mono'; font-size:0.78rem; text-decoration:none;
+                    letter-spacing:1px; font-weight:700">
+                    🔗 開啟 Gemini
+                </a>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        st.markdown("**📋 完整分析 Prompt（點擊框內 → Ctrl+A → Ctrl+C 複製）：**")
+        st.text_area(
+            "",
+            value=prompt_ready,
+            height=380,
+            key="full_prompt_display",
+            label_visibility="collapsed"
+        )
+
+        char_count = len(prompt_ready)
+        st.markdown(f"""
+        <div style="display:flex; justify-content:space-between; margin-top:0.3rem">
+            <span style="color:#6b7a99; font-size:0.75rem; font-family:'JetBrains Mono'">
+                📊 Prompt 長度：{char_count:,} 字元 · 包含完整市場數據
+            </span>
+            <span style="color:#6b7a99; font-size:0.75rem; font-family:'JetBrains Mono'">
+                ✅ Claude.ai 免費版可直接使用
+            </span>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # Preview: what AI will analyze
+        st.markdown('<div class="section-header">📊 Prompt 包含的數據摘要</div>', unsafe_allow_html=True)
+        cur_c = float(df['Close'].iloc[-1])
+        rsi_v = float(df['RSI'].iloc[-1]) if not np.isnan(df['RSI'].iloc[-1]) else 50
+        atr_v = float(df['ATR'].iloc[-1]) if not np.isnan(df['ATR'].iloc[-1]) else 0
+        zones_preview = detect_supply_demand_zones(df)
+        sigs_preview = detect_ipa_patterns(df)
+        supply_n = len([z for z in zones_preview if z['type'] == 'supply'])
+        demand_n = len([z for z in zones_preview if z['type'] == 'demand'])
+
+        preview_cols = st.columns(4)
+        items = [
+            ("股票", ticker, "gold"),
+            ("IPA形態偵測", f"{len(sigs_preview)} 個", "blue"),
+            ("供應區", f"{supply_n} 個", "red"),
+            ("需求區", f"{demand_n} 個", "green"),
+        ]
+        for col, (label, val, color) in zip(preview_cols, items):
+            with col:
+                st.markdown(f"""
+                <div class="metric-card">
+                    <h4>{label}</h4>
+                    <div class="value {color}" style="font-size:1.1rem">{val}</div>
+                </div>""", unsafe_allow_html=True)
+
+        st.markdown(f"""
+        <div class="signal-card neutral" style="margin-top:0.5rem">
+            <div style="font-family:'JetBrains Mono'; font-size:0.78rem; color:#6b7a99; line-height:2">
+            Prompt 包含：價格 ${cur_c:.4f} · RSI {rsi_v:.1f} · ATR {atr_v:.4f} ·
+            EMA20/50/200 · MACD · 成交量比率 · 所有供需區域 · IPA形態信號 · 賬戶風險設定
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    elif not gen_btn:
+        st.markdown("""
+        <div style="text-align:center; padding:3rem 2rem; color:#6b7a99">
+            <div style="font-size:3rem; margin-bottom:1rem">📋</div>
+            <div style="font-family:'JetBrains Mono'; font-size:0.85rem; letter-spacing:2px">
+                等待生成 Prompt<br>
+                <span style="font-size:0.75rem; opacity:0.6">點擊上方按鈕，系統自動整合所有數據</span>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+
+
+# ─── Tab 4: Pattern Reference ──────────────────────────────────────────────────
+with tab4:
     st.markdown('<div class="section-header">📚 IPA 形態完整手冊</div>', unsafe_allow_html=True)
     st.markdown("""
     <p style="color:#6b7a99; font-size:0.82rem; margin-bottom:1.5rem">
@@ -1137,8 +1535,8 @@ with tab3:
     </div>
     """, unsafe_allow_html=True)
 
-# ─── Tab 4: Trade Calculator ───────────────────────────────────────────────────
-with tab4:
+# ─── Tab 5: Trade Calculator ───────────────────────────────────────────────────
+with tab5:
     st.markdown('<div class="section-header">🧮 交易計算器</div>', unsafe_allow_html=True)
 
     col1, col2 = st.columns([1, 1])
