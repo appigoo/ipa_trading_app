@@ -1004,7 +1004,7 @@ with st.sidebar:
     period_label = st.selectbox("時間範圍", list(period_opts.keys()), index=2)
     period = period_opts[period_label]
 
-    interval_opts = {"1分鐘": "1m", "5分鐘": "5m", "15分鐘": "15m", "1小時": "1h", "日線": "1d", "週線": "1wk"}
+    interval_opts = {"1分鐘": "1m", "5分鐘": "5m", "15分鐘": "15m", "30分鐘": "30m", "1小時": "1h", "日線": "1d", "週線": "1wk"}
     interval_label = st.selectbox("K線週期", list(interval_opts.keys()), index=4)
     interval = interval_opts[interval_label]
 
